@@ -46,7 +46,7 @@ Edit and use Git on the laptop. The Pi only receives copies.
    ```bash
    ./deploy.sh
    ```
-   This copies the code, restarts the service and shows its log. Ctrl+C closes the log and the service keeps running.
+   This copies the code, restarts the service and gives you the terminal back. To watch the log as it starts, use `./deploy.sh --logs`; Ctrl+C closes the log and the service keeps running.
 3. When it works, commit, push and open a pull request.
 4. After merging, put the final version on the Pi:
    ```bash
