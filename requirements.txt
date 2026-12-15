@@ -1,7 +1,10 @@
+Adafruit-Blinka==9.2.0
+adafruit-circuitpython-neopixel==6.4.2
 colorzero==2.0
 gpiozero==2.0.1
 lgpio==0.2.2.0
 pygame==2.6.1
 python-vlc==3.0.21203
+rpi_ws281x==5.0.0
 schedule==1.2.2
 tinydb==4.8.2
