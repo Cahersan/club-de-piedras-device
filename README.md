@@ -41,19 +41,13 @@ ssh-copy-id carlos@clubdepiedras2.local
 
 Edit and use Git on the laptop. The Pi only receives copies.
 
-1. Create a branch and make your changes.
+1. Make your changes on `main`.
 2. Try them on the Pi. There is no need to commit first:
    ```bash
    ./deploy.sh
    ```
    This copies the code, restarts the service and gives you the terminal back. To watch the log as it starts, use `./deploy.sh --logs`; Ctrl+C closes the log and the service keeps running.
-3. When it works, commit, push and open a pull request.
-4. After merging, put the final version on the Pi:
-   ```bash
-   git switch main
-   git pull
-   ./deploy.sh
-   ```
+3. When it works, commit and push to `main`. The Pi already has that version, so there is no need to deploy again.
 
 Good to know:
 
