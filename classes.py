@@ -1,10 +1,14 @@
+import board
+import neopixel
+
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from itertools import chain
+from rainbowio import colorwheel
 from time import sleep
 
 import pygame.mixer
-from gpiozero import LEDBoard
+
 from pygame.mixer import music
 from tinydb import where
 from tinydb.table import Document
@@ -14,46 +18,56 @@ from data_structures import DayData, SessionData
 pygame.mixer.init()
 
 
-class LEDHandler:
-    leds = LEDBoard(16, 25, 24, 23, 22, 27, 17, pwm=True)
-    led_num = 1
+RED = (255, 0, 0)
+GREEN = (0, 255, 0)
+BLUE = (0, 0, 255)
+YELLOW = (255, 255, 0)
+OFF = (0, 0, 0)
+SPEED = 200
+DEFAULT_VOLUME = 0.1
 
-    def slow_blink(self, led_num, fade_time=1):
-        self.led_num = led_num % 8
-        self.leds[self.led_num - 1].pulse(fade_time, fade_time)
+class PixelsHandler:
+    pixels = neopixel.NeoPixel(board.D10, 8, brightness=0.1, auto_write=False)
+    pixel_num = 1
 
-    def fast_blink(self, led_num):
-        self.led_num = led_num % 8
-        self.leds[self.led_num - 1].blink(0.1, 0.1, n=5)
-
-    def sweep_blink(self, times=3):
-        indices = [range(0, 7, 1), range(5, 0, -1)] * times
+    def sweep(self, times=3):
+        indices = [range(1, 9, 1), range(7, 1, -1)] * times
 
         for index in chain.from_iterable(indices):
-            self.leds[index].on()
+            self.turn_on(index)
             sleep(0.04)
-            self.leds[index].off()
+            self.turn_off(index)
+
+    def rainbow_cycle(self, speed=SPEED):
+
+        for color in range(255):
+            for pixel in range(len(self.pixels)):
+                pixel_index = (pixel * 256 // len(self.pixels)) + color * 5
+                self.pixels[pixel] = colorwheel(pixel_index & 255)
+            self.pixels.show()
+            sleep(1/speed)
+
+    def rainbow(self, pixel_num, speed=SPEED):
+        pixel_num = (pixel_num - 1) % 8
+
+        for color in range(255):
+            self.pixels[pixel_num] = colorwheel(color & 255)
+            self.pixels.show()
+            sleep(1/speed)
+
+    def turn_on(self, pixel_num, color=GREEN):
+        pixel_num = (pixel_num - 1) % 8
+        self.pixels[pixel_num] = color
+        self.pixels.show()
+
+    def turn_off(self, pixel_num):
+        pixel_num = (pixel_num - 1) % 8
+        self.pixels[pixel_num] = OFF
+        self.pixels.show()
 
     def clear(self):
-        self.leds.off()
-
-    def turn_on(self, led_num):
-        self.led_num = led_num % 8
-        self.leds[self.led_num - 1].on()
-
-    def turn_off(self, led_num):
-        self.led_num = led_num % 8
-        self.leds[self.led_num - 1].off()
-
-    def move_next(self):
-        self.turn_off(self.led_num)
-        self.led_num += 1
-        self.turn_on(self.led_num)
-
-    def move_prev(self):
-        self.turn_off(self.led_num)
-        self.led_num -= 1
-        self.turn_on(self.led_num)
+        self.pixels.fill(OFF)
+        self.pixels.show()
 
 
 class Player:
@@ -79,12 +93,12 @@ class Player:
 
     file_num = 1
 
-    def play_sound(self, file_num):
+    def play_sound(self, file_num, volume=DEFAULT_VOLUME):
         self.file_num = file_num % 8
         music.load(self.files[self.file_num - 1])
-        music.set_volume(0.1)
+        music.set_volume(volume)
         music.play()
-        print(f"playing sound ({self.file_num}) {self.files[self.file_num - 1]}")
+        print(f"playing sound ({self.file_num}) {self.files[self.file_num - 1]} vol:{volume}")
 
     def stop_sound(self):
         music.fadeout(1000)
@@ -104,8 +118,9 @@ class RockHandler:
     s_id = None
     current_session = None
 
-    led_handler = None
+    pixels_handler = None
     player = None
+    volume = DEFAULT_VOLUME
 
     meditating = False
 
@@ -113,30 +128,42 @@ class RockHandler:
         self.db = db
 
     def initialize(self):
-        print("loading leds...")
-        self.led_handler = LEDHandler()
-        print("leds ready!")
+        print("loading pixels...")
+        self.pixels_handler = PixelsHandler()
+        print("pixels ready!")
 
         print("loading player...")
         self.player = Player()
         print("player ready!")
 
+    def shutdown(self):
+        print("shutting down...")
+
+        if self.meditating:
+            self.stop_meditation()
+
+        self.db.close()
+        self.pixels_handler.clear()
+        pygame.mixer.quit()
+
+        print("shutdown complete.")
+
     def load_state(self):
         print("loading state...")
-        self.led_handler.clear()
+        self.pixels_handler.clear()
         self.current_day = DayData()
 
         self.status_table = self.db.table("status")
         self.journal_table = self.db.table("journal")
 
-        # Load status (last registered day ID) from DB
+        # Load status (last registered day ID and volume) from DB
         status = self.status_table.get(doc_id=1)
 
         # A missing status implies an empty DB that must be initialized
         if not (status):
             self.db.drop_tables()
             self.d_id = self.journal_table.insert(asdict(DayData()))
-            self.status_table.insert({"d_id": self.d_id})
+            self.status_table.insert({"d_id": self.d_id, "volume": DEFAULT_VOLUME})
 
         # TODO: What happens if the device is off for several days?
 
@@ -153,22 +180,28 @@ class RockHandler:
             day_num = day["day_num"]
             done = day["done"]
             if done:
-                self.led_handler.turn_on(day_num)
+                self.pixels_handler.turn_on(day_num)
 
         # TODO: As of now, we assume the current day is the last day stored in the db
         self.current_day.day_num = day_num
         self.current_day.done = done
 
         if not done:
-            self.led_handler.slow_blink(self.current_day.day_num)
+            self.pixels_handler.turn_on(self.current_day.day_num, color=YELLOW)
+
+        # Set volume
+        try:
+            self.volume = self.status_table.get(doc_id=1)["volume"]
+        except KeyError:
+            self.volume = DEFAULT_VOLUME
 
         print("ready!")
 
     def start_meditation(self):
         self.meditating = True
 
-        self.player.play_sound(self.current_day.day_num)
-        self.led_handler.slow_blink(self.current_day.day_num, fade_time=5)
+        self.player.play_sound(self.current_day.day_num, self.volume)
+        self.pixels_handler.turn_on(self.current_day.day_num, color=BLUE)
 
         # Set up session in DB
         self.current_session = SessionData()
@@ -187,9 +220,9 @@ class RockHandler:
         self.check_done()
 
         if self.current_day.done:
-            self.led_handler.turn_on(self.current_day.day_num)
+            self.pixels_handler.turn_on(self.current_day.day_num, color=GREEN)
         else:
-            self.led_handler.slow_blink(self.current_day.day_num)
+            self.pixels_handler.turn_on(self.current_day.day_num, color=YELLOW)
 
         # Update day and session in DB
         d_doc = Document({"done": self.current_day.done}, doc_id=self.d_id)
@@ -223,7 +256,7 @@ class RockHandler:
             return
 
         if not self.current_day.done:
-            self.led_handler.turn_off(self.current_day.day_num)
+            self.pixels_handler.turn_off(self.current_day.day_num)
 
         day_num = self.current_day.day_num + 1
         week_num = self.current_day.week_num
@@ -231,12 +264,35 @@ class RockHandler:
         if day_num > 7:
             day_num = 1
             week_num = self.current_day.week_num + 1
-            self.led_handler.clear()
+            self.pixels_handler.clear()
 
         self.current_day = DayData(week_num=week_num, day_num=day_num)
-        self.led_handler.slow_blink(self.current_day.day_num)
+        self.pixels_handler.turn_on(self.current_day.day_num, color=YELLOW)
 
         # Set up next day in DB
         self.d_id = self.journal_table.insert(asdict(self.current_day))
         self.status_table.upsert(Document({"d_id": self.d_id}, doc_id=1))
         print("Next day!")
+
+    def volume_up(self):
+        if self.meditating:
+            self.volume = min(self.volume + 0.01, 1.0)
+            music.set_volume(self.volume)
+            self.persist_volume()
+            print(f"volume up - current volume {self.volume}")
+        else:
+            # TODO: Add sound cue for volume reference, even when sound not playing
+            print("volume control only available when files are playing")
+
+    def volume_down(self):
+        if self.meditating:
+            self.volume = max(self.volume - 0.01, 0.0)
+            music.set_volume(self.volume)
+            self.persist_volume()
+            print(f"volume down - current volume {self.volume}")
+        else:
+            # TODO: Add sound cue for volume reference, even when sound not playing
+            print("volume control only available when files are playing")
+
+    def persist_volume(self):
+        self.status_table.upsert(Document({"volume": self.volume}, doc_id=1))
